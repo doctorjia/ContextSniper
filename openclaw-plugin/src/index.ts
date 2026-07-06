@@ -10,6 +10,64 @@ import { ContextSniperService } from "./contextsniper-service.ts";
 import { registerContextSniperTools } from "./tools.ts";
 import { registerFilterHooks } from "./filter.ts";
 
+function dispatchConsecutiveCompact(
+  repoRoot: string,
+  phase: "before" | "after",
+  event: any,
+  logger: any,
+): void {
+  if (process.env.CONTEXTSNIPER_CONSECUTIVE !== "1") return;
+
+  const stateFile = process.env.CONTEXTSNIPER_CONSECUTIVE_STATE_FILE || "";
+  const compactLog = process.env.CONTEXTSNIPER_CONSECUTIVE_COMPACT_LOG || "";
+  if (!stateFile || !compactLog) return;
+
+  const hookEvent = phase === "before" ? "before_compaction" : "after_compaction";
+  const ctx = event?.ctx ?? {};
+  const sessionId =
+    ctx.sessionId ||
+    ctx.sessionKey ||
+    event?.sessionId ||
+    event?.sessionKey ||
+    "";
+  const trigger = event?.trigger ?? "auto";
+
+  const payload = {
+    hook_event_name: hookEvent,
+    session_id: sessionId,
+    trigger,
+    ctx,
+    raw: event,
+  };
+
+  const scriptPath = path.join(
+    repoRoot,
+    "scripts",
+    "SWE",
+    "openclaw",
+    "openclaw_consecutive",
+    "consecutive_compact.py",
+  );
+  if (!fs.existsSync(scriptPath)) {
+    logger?.warn?.(`contextsniper: consecutive_compact.py not found at ${scriptPath}`);
+    return;
+  }
+
+  const py = process.env.PY_BIN || "python3";
+  const result = spawnSync(py, [scriptPath], {
+    input: JSON.stringify(payload),
+    encoding: "buffer",
+    timeout: 5000,
+  });
+  if (result.error) {
+    logger?.warn?.(`contextsniper: consecutive_compact spawn failed: ${String(result.error)}`);
+  } else if (result.status !== 0) {
+    logger?.warn?.(
+      `contextsniper: consecutive_compact exited with ${result.status}: ${result.stderr?.toString("utf8") || ""}`,
+    );
+  }
+}
+
 function loadRepoEnvironment(repoRoot: string, logger: any): void {
   const rawToggle = String(process.env.CONTEXTSNIPER_OPENCLAW_LOAD_ENV || "1").trim().toLowerCase();
   if (["0", "false", "no", "off"].includes(rawToggle)) return;
@@ -88,6 +146,24 @@ export default definePluginEntry({
           blockReason:
             "Native edit is disabled by ContextSniper for this run. Use contextsniper_edit_file with old_string copied from contextsniper_search_code content_excerpt or a narrow native read result.",
         };
+      });
+
+      api.on("before_compaction", (event: any) => {
+        try {
+          dispatchConsecutiveCompact(repoRoot, "before", event, api.logger);
+        } catch (error) {
+          api.logger?.warn?.(`contextsniper: consecutive_compact (before) failed: ${String(error)}`);
+        }
+        return undefined;
+      });
+
+      api.on("after_compaction", (event: any) => {
+        try {
+          dispatchConsecutiveCompact(repoRoot, "after", event, api.logger);
+        } catch (error) {
+          api.logger?.warn?.(`contextsniper: consecutive_compact (after) failed: ${String(error)}`);
+        }
+        return undefined;
       });
     }
 

@@ -2,7 +2,7 @@
 
 [English README](README.md)
 
-本目录包含六种 SWE-bench Lite 运行方式：
+本目录包含六种 SWE-bench Lite 单 instance 运行方式，外加两种 consecutive（单 session 连续多 instance）运行方式：
 
 | 场景 | 脚本 | ContextSniper 搜索 | 过滤 |
 | --- | --- | --- | --- |
@@ -12,6 +12,8 @@
 | OpenClaw legacy | `scripts/SWE/openclaw/legacy/run_swe_task_lite_plain_openclaw.sh` | 否 | 否 |
 | OpenClaw ContextSniper | `scripts/SWE/openclaw/ContextSniper/run_swe_task_lite_openclaw_contextsniper_plugin.sh` | 是 | 否 |
 | OpenClaw ContextSniper-FILTER | `scripts/SWE/openclaw/ContextSniper-FILTER/run_swe_task_lite_openclaw_contextsniper_filter_plugin.sh` | 是 | 是 |
+| **Claude Consecutive** | `scripts/SWE/claude/claude_consecutive/run_swe_consecutive_claude.sh` | 是 | 否 |
+| **OpenClaw Consecutive** | `scripts/SWE/openclaw/openclaw_consecutive/run_swe_consecutive_openclaw.sh` | 是 | 否 |
 
 ## 运行步骤
 
@@ -78,6 +80,29 @@ source scripts/SWE/openclaw/ContextSniper-FILTER/setup_swe_env.sh
 ./scripts/SWE/openclaw/ContextSniper-FILTER/run_swe_task_lite_openclaw_contextsniper_filter_plugin.sh django__django-10914
 ```
 
+## Consecutive 运行（单 session 连续 N 个 instance）
+
+`claude_consecutive` 和 `openclaw_consecutive` 两个目录，会按顺序把一组
+SWE-bench Lite instance 在**同一个** Claude/OpenClaw session 里跑完，方便
+观察跨任务的 context-window auto compact 行为。运行前请先把 instance id
+列表写入对应目录的 `default_instances.json`，或通过 `--instances-file <path>`
+传入。
+
+```bash
+./scripts/SWE/claude/claude_consecutive/run_swe_consecutive_claude.sh
+./scripts/SWE/openclaw/openclaw_consecutive/run_swe_consecutive_openclaw.sh
+
+# 从指定 instance id 开始重跑（之前全部跳过）：
+./scripts/SWE/claude/claude_consecutive/run_swe_consecutive_claude.sh \
+    --output-root /tmp/run1 --resume-from django__django-12345
+```
+
+进度写到 `<output-root>/consecutive-state.json`；compact 事件写到
+`<output-root>/compact-events.jsonl`，每条记录都包含触发方式 `trigger`（`auto`
+/ `manual`）、对应的 `instance_id` 和 `duration_sec`（PreCompact 到
+PostCompact / before_compaction 到 after_compaction 之间的耗时）。详情
+见各目录的 README。
+
 ## 快速调试
 
 跳过派生本地环境和最终验证：
@@ -107,7 +132,13 @@ scripts/SWE/claude/ContextSniper-FILTER/output_logs/
 scripts/SWE/openclaw/legacy/output_logs/
 scripts/SWE/openclaw/ContextSniper/output_logs/
 scripts/SWE/openclaw/ContextSniper-FILTER/output_logs/
+scripts/SWE/claude/claude_consecutive/output_logs/consecutive-*/
+scripts/SWE/openclaw/openclaw_consecutive/output_logs/consecutive-*/
 ```
+
+Consecutive runner 每次运行会创建一个 `consecutive-<时间戳>/` 目录，里面
+有 `consecutive-state.json`、`compact-events.jsonl`、共享 `workspace/` 和
+按 instance 切分的 `runs/<idx>-<instance>/`。
 
 每个输出目录都有 `latest` 链接：
 

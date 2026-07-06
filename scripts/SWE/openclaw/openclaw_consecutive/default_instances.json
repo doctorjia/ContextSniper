@@ -1,0 +1,66 @@
+{
+  "_comment": "50 SWE-bench Lite instances for the consecutive single-session run. The runner iterates them in the order below. Use --instances-file <path> to override without editing this file.",
+  "instances": [
+    "pylint-dev__pylint-6506",
+    "pylint-dev__pylint-5859",
+    "pylint-dev__pylint-7993",
+    "pylint-dev__pylint-7228",
+    "pylint-dev__pylint-7114",
+
+    "pallets__flask-4992",
+    "pallets__flask-4045",
+    "pallets__flask-5063",
+
+    "sphinx-doc__sphinx-8595",
+    "sphinx-doc__sphinx-8273",
+    "sphinx-doc__sphinx-8721",
+    "sphinx-doc__sphinx-10325",
+    "sphinx-doc__sphinx-7975",
+
+    "astropy__astropy-14365",
+    "astropy__astropy-14182",
+    "astropy__astropy-6938",
+    "astropy__astropy-12907",
+    "astropy__astropy-7746",
+
+    "sympy__sympy-13043",
+    "sympy__sympy-24102",
+    "sympy__sympy-22005",
+    "sympy__sympy-24909",
+
+    "mwaskom__seaborn-3010",
+    "mwaskom__seaborn-2848",
+    "mwaskom__seaborn-3190",
+    "mwaskom__seaborn-3407",
+
+    "scikit-learn__scikit-learn-13497",
+    "scikit-learn__scikit-learn-13584",
+    "scikit-learn__scikit-learn-15512",
+    "scikit-learn__scikit-learn-25747",
+
+    "django__django-12113",
+    "django__django-10924",
+    "django__django-13220",
+    "django__django-12453",
+
+    "pytest-dev__pytest-7168",
+    "pytest-dev__pytest-7220",
+    "pytest-dev__pytest-8365",
+    "pytest-dev__pytest-5227",
+
+    "psf__requests-863",
+    "psf__requests-3362",
+    "psf__requests-1963",
+    "psf__requests-2148",
+
+    "matplotlib__matplotlib-18869",
+    "matplotlib__matplotlib-23964",
+    "matplotlib__matplotlib-24265",
+    "matplotlib__matplotlib-22835",
+
+    "pydata__xarray-4248",
+    "pydata__xarray-5131",
+    "pydata__xarray-3364",
+    "pydata__xarray-4094"
+  ]
+}
