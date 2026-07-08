@@ -12,8 +12,8 @@
 | OpenClaw legacy | `scripts/SWE/openclaw/legacy/run_swe_task_lite_plain_openclaw.sh` | 否 | 否 |
 | OpenClaw ContextSniper | `scripts/SWE/openclaw/ContextSniper/run_swe_task_lite_openclaw_contextsniper_plugin.sh` | 是 | 否 |
 | OpenClaw ContextSniper-FILTER | `scripts/SWE/openclaw/ContextSniper-FILTER/run_swe_task_lite_openclaw_contextsniper_filter_plugin.sh` | 是 | 是 |
-| **Claude Consecutive** | `scripts/SWE/claude/claude_consecutive/run_swe_consecutive_claude.sh` | 是 | 否 |
-| **OpenClaw Consecutive** | `scripts/SWE/openclaw/openclaw_consecutive/run_swe_consecutive_openclaw.sh` | 是 | 否 |
+| **Claude Consecutive** | `scripts/SWE/claude_consecutive/run_swe_consecutive_claude.sh` | 是 | 否 |
+| **OpenClaw Consecutive** | `scripts/SWE/openclaw_consecutive/run_swe_consecutive_openclaw.sh` | 是 | 否 |
 
 ## 运行步骤
 
@@ -89,11 +89,11 @@ SWE-bench Lite instance 在**同一个** Claude/OpenClaw session 里跑完，方
 传入。
 
 ```bash
-./scripts/SWE/claude/claude_consecutive/run_swe_consecutive_claude.sh
-./scripts/SWE/openclaw/openclaw_consecutive/run_swe_consecutive_openclaw.sh
+./scripts/SWE/claude_consecutive/run_swe_consecutive_claude.sh
+./scripts/SWE/openclaw_consecutive/run_swe_consecutive_openclaw.sh
 
 # 从指定 instance id 开始重跑（之前全部跳过）：
-./scripts/SWE/claude/claude_consecutive/run_swe_consecutive_claude.sh \
+./scripts/SWE/claude_consecutive/run_swe_consecutive_claude.sh \
     --output-root /tmp/run1 --resume-from django__django-12345
 ```
 
@@ -132,8 +132,8 @@ scripts/SWE/claude/ContextSniper-FILTER/output_logs/
 scripts/SWE/openclaw/legacy/output_logs/
 scripts/SWE/openclaw/ContextSniper/output_logs/
 scripts/SWE/openclaw/ContextSniper-FILTER/output_logs/
-scripts/SWE/claude/claude_consecutive/output_logs/consecutive-*/
-scripts/SWE/openclaw/openclaw_consecutive/output_logs/consecutive-*/
+scripts/SWE/claude_consecutive/output_logs/consecutive-*/
+scripts/SWE/openclaw_consecutive/output_logs/consecutive-*/
 ```
 
 Consecutive runner 每次运行会创建一个 `consecutive-<时间戳>/` 目录，里面

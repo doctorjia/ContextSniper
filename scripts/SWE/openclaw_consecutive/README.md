@@ -1,6 +1,6 @@
 # OpenClaw Consecutive SWE Runner
 
-OpenClaw counterpart of `scripts/SWE/claude/claude_consecutive`. Drives
+OpenClaw counterpart of `scripts/SWE/claude_consecutive`. Drives
 `openclaw agent` against a single session id (`--session-id`) across all
 50 SWE-bench Lite instances.
 
@@ -30,19 +30,19 @@ The runner mirrors the Claude consecutive runner, with these differences:
 ## Usage
 
 ```bash
-./scripts/SWE/openclaw/openclaw_consecutive/run_swe_consecutive_openclaw.sh
+./scripts/SWE/openclaw_consecutive/run_swe_consecutive_openclaw.sh
 
 # Resume from a specific instance:
-./scripts/SWE/openclaw/openclaw_consecutive/run_swe_consecutive_openclaw.sh \
+./scripts/SWE/openclaw_consecutive/run_swe_consecutive_openclaw.sh \
     --output-root /tmp/run1 \
     --resume-from django__django-12345
 
 # Fresh start:
-./scripts/SWE/openclaw/openclaw_consecutive/run_swe_consecutive_openclaw.sh \
+./scripts/SWE/openclaw_consecutive/run_swe_consecutive_openclaw.sh \
     --output-root /tmp/run1 --restart
 
 # Debug:
-./scripts/SWE/openclaw/openclaw_consecutive/run_swe_consecutive_openclaw.sh \
+./scripts/SWE/openclaw_consecutive/run_swe_consecutive_openclaw.sh \
     --max-instances 3
 ```
 

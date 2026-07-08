@@ -77,7 +77,7 @@
           },
           {
             "type": "command",
-            "command": "\"${PY_BIN:-python3}\" \"${CLAUDE_PROJECT_DIR}/scripts/SWE/claude/claude_consecutive/consecutive_compact.py\"",
+            "command": "\"${PY_BIN:-python3}\" \"${CLAUDE_PROJECT_DIR}/scripts/SWE/claude_consecutive/consecutive_compact.py\"",
             "timeout": 5
           }
         ]
@@ -88,7 +88,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${PY_BIN:-python3}\" \"${CLAUDE_PROJECT_DIR}/scripts/SWE/claude/claude_consecutive/consecutive_compact.py\"",
+            "command": "\"${PY_BIN:-python3}\" \"${CLAUDE_PROJECT_DIR}/scripts/SWE/claude_consecutive/consecutive_compact.py\"",
             "timeout": 5
           }
         ]

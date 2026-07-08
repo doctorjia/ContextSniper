@@ -227,22 +227,25 @@ def pre_validation_steps(instance, workspace, env, timeout_sec):
         or sys.executable
     )
     repo = (instance.get("repo") or "").lower()
-    steps = [
-        run_cmd(
-            [
-                python_bin,
-                "-m",
-                "pip",
-                "install",
-                "-v",
-                "-e",
-                ".",
-            ],
-            workspace,
-            env,
-            timeout_sec,
-        )
-    ]
+    # matplotlib, pylint, scikit-learn and other older repos ship a setup.py
+    # that imports distutils/setuptools at build time; under pip's default
+    # build isolation the throwaway env lacks setuptools, so we disable it
+    # and let the install reuse the already-prepared testbed env. This is a
+    # no-op for projects that build fine under isolation.
+    use_no_build_isolation = bool(
+        os.environ.get("SWE_VALIDATION_NO_BUILD_ISOLATION", "1") != "0"
+        and any(token in repo for token in (
+            "matplotlib/matplotlib",
+            "pylint-dev/pylint",
+            "scikit-learn/scikit-learn",
+            "astropy/astropy",
+            "pydata/xarray",
+        ))
+    )
+    pip_cmd = [python_bin, "-m", "pip", "install", "-v", "-e", "."]
+    if use_no_build_isolation:
+        pip_cmd.insert(pip_cmd.index("install") + 1, "--no-build-isolation")
+    steps = [run_cmd(pip_cmd, workspace, env, timeout_sec)]
     if "scikit-learn/scikit-learn" in repo:
         steps.append(
             run_cmd(

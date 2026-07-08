@@ -35,23 +35,23 @@ flows across the entire batch.
 
 ```bash
 # Default instance list lives in default_instances.json (fill it in first).
-./scripts/SWE/claude/claude_consecutive/run_swe_consecutive_claude.sh
+./scripts/SWE/claude_consecutive/run_swe_consecutive_claude.sh
 
 # Custom instance list:
-./scripts/SWE/claude/claude_consecutive/run_swe_consecutive_claude.sh \
+./scripts/SWE/claude_consecutive/run_swe_consecutive_claude.sh \
     --instances-file /path/to/my_50.json
 
 # Resume from a specific instance (everything before it is skipped):
-./scripts/SWE/claude/claude_consecutive/run_swe_consecutive_claude.sh \
+./scripts/SWE/claude_consecutive/run_swe_consecutive_claude.sh \
     --output-root /tmp/run1 \
     --resume-from django__django-12345
 
 # Erase state and restart from scratch:
-./scripts/SWE/claude/claude_consecutive/run_swe_consecutive_claude.sh \
+./scripts/SWE/claude_consecutive/run_swe_consecutive_claude.sh \
     --output-root /tmp/run1 --restart
 
 # Debug with only the first 3 instances:
-./scripts/SWE/claude/claude_consecutive/run_swe_consecutive_claude.sh \
+./scripts/SWE/claude_consecutive/run_swe_consecutive_claude.sh \
     --max-instances 3
 ```
 
@@ -91,7 +91,7 @@ events and counts by trigger.
 
 ```bash
 SWE_SKIP_VALIDATION=1 SWE_USE_DERIVED_LOCAL_ENV=0 \
-  ./scripts/SWE/claude/claude_consecutive/run_swe_consecutive_claude.sh \
+  ./scripts/SWE/claude_consecutive/run_swe_consecutive_claude.sh \
     --max-instances 1
 ```
 

@@ -1,29 +1,35 @@
 #!/usr/bin/env bash
-# Consecutive SWE-bench Lite runner for OpenClaw with ContextSniper.
+# Consecutive SWE-bench Pro runner for Claude with ContextSniper.
 #
-# Mirrors scripts/SWE/claude/claude_consecutive/run_swe_consecutive_claude.sh
-# but drives ``openclaw agent`` against the same session id across all 50
-# instances. State, compact tracking, and resume semantics are identical.
+# Mirrors scripts/SWE/claude_consecutive/run_swe_consecutive_claude.sh but
+# feeds SWE-bench Pro instances (resolved via ``resolve_swe_pro_instance.py``)
+# into a single Claude session sequentially (same --session-id / --resume
+# across the whole run). A persistent JSON state file tracks which instances
+# are completed/failed/current and supports resume from any instance id via
+# ``--resume-from``.
+#
+# Compact events (auto/manual) are recorded by hooks to
+# ``<output_root>/compact-events.jsonl`` with start/end phases and durations.
 
 set -euo pipefail
 
 _SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(cd "${_SCRIPT_DIR}/../../../.." && pwd)"
+PROJECT_ROOT="$(cd "${_SCRIPT_DIR}/../../.." && pwd)"
 CONTEXTSNIPER_DIR="${CONTEXTSNIPER_DIR:-$PROJECT_ROOT}"
 CLAUDE_PLUGIN_DIR="${CLAUDE_PLUGIN_DIR:-$CONTEXTSNIPER_DIR/claude-plugin}"
-OPENCLAW_PLUGIN_DIR="${OPENCLAW_PLUGIN_DIR:-$CONTEXTSNIPER_DIR/openclaw-plugin}"
 PY_BIN="${PY_BIN:-python3}"
 
 # ---- Defaults / shared runner knobs -----------------------------------------
 
-export OPENCLAW_MODEL="${OPENCLAW_MODEL:-deepseek/deepseek-v4-flash}"
+export CLAUDE_MODEL="${CLAUDE_MODEL:-claude-haiku-4-5-20251001}"
 RUN_IDX="${RUN_IDX:-0}"
 export RUN_IDX
 
 CONTEXTSNIPER_CACHE_HOME="${CONTEXTSNIPER_CACHE_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/contextsniper}"
-CACHE_DIR="${SWE_CACHE_DIR:-${CONTEXTSNIPER_SWE_CACHE_DIR:-$CONTEXTSNIPER_CACHE_HOME/swe/consecutive/openclaw/cache}}"
+CACHE_DIR="${SWE_CACHE_DIR:-${CONTEXTSNIPER_SWE_CACHE_DIR:-$CONTEXTSNIPER_CACHE_HOME/swe-pro/consecutive/claude/cache}}"
 export REPO_BASE="${REPO_BASE:-$CACHE_DIR/repo}"
 
+# Loopback must not use HTTP(S) proxy; AGFS and ContextSniper run on localhost.
 export NO_PROXY="127.0.0.1,localhost,::1${NO_PROXY:+,${NO_PROXY}}"
 export no_proxy="$NO_PROXY"
 
@@ -36,13 +42,13 @@ OUTPUT_ROOT=""
 RESUME_FROM=""
 RESTART=0
 MAX_INSTANCES=""
-SKIP_VALIDATION_DEFAULT="${SWE_SKIP_VALIDATION:-1}"
+SKIP_VALIDATION_DEFAULT="${SWE_SKIP_VALIDATION:-0}"
 
 usage() {
   cat <<EOF
 Usage: $0 [options]
 
-  --instances-file <path>   JSON file with 50 instance ids (default: ${DEFAULT_INSTANCES_FILE})
+  --instances-file <path>   JSON file with instance ids (default: ${DEFAULT_INSTANCES_FILE})
   --output-root <path>      Where to place state/logs (default: <script_dir>/output_logs/consecutive-<stamp>)
   --resume-from <id>        Skip everything before <id>; restart from this instance
   --restart                 Erase the state file before starting (forces fresh)
@@ -91,7 +97,7 @@ mkdir -p "$SHARED_WORK_DIR" "$RUNS_DIR" "$REPO_BASE"
 export CONTEXTSNIPER_CONSECUTIVE=1
 export CONTEXTSNIPER_CONSECUTIVE_STATE_FILE="$STATE_FILE"
 export CONTEXTSNIPER_CONSECUTIVE_COMPACT_LOG="$COMPACT_LOG"
-export CONTEXTSNIPER_CONSECUTIVE_AGENT=openclaw
+export CONTEXTSNIPER_CONSECUTIVE_AGENT=claude
 
 # ---- Environment bootstrap (mirror single-task runner) -----------------------
 
@@ -107,26 +113,23 @@ if [ -f "$PROJECT_ROOT/setup_env.sh" ]; then
   CLAUDE_PLUGIN_DIR="${CONTEXTSNIPER_CLAUDE_PLUGIN_DIR:-$CLAUDE_PLUGIN_DIR}"
 fi
 
-if [ ! -d "$OPENCLAW_PLUGIN_DIR" ]; then
-  echo "[setup] OpenClaw plugin directory not found: $OPENCLAW_PLUGIN_DIR" >&2
-  exit 1
-fi
-
 # ---- Init / resume state ----------------------------------------------------
 
 if [ "$RESTART" -eq 1 ] || [ ! -f "$STATE_FILE" ]; then
-  echo "[setup] Initializing state file at $STATE_FILE (agent=openclaw, model=$OPENCLAW_MODEL)"
-  "$PY_BIN" "${_SCRIPT_DIR}/consecutive_state.py" --state-file "$STATE_FILE" init \
-     \
+  echo "[setup] Initializing state file at $STATE_FILE (agent=claude, model=$CLAUDE_MODEL)"
+  "$PY_BIN" "${_SCRIPT_DIR}/consecutive_state.py" \
+    --state-file "$STATE_FILE" \
+    init \
     --instances-file "$INSTANCES_FILE" \
-    --agent openclaw \
-    --model "$OPENCLAW_MODEL" \
-    --plugin-dir "$OPENCLAW_PLUGIN_DIR" \
+    --agent claude \
+    --model "$CLAUDE_MODEL" \
+    --plugin-dir "$CLAUDE_PLUGIN_DIR" \
     $( [ "$RESTART" -eq 1 ] && echo "--restart" )
 else
   echo "[setup] Resuming from existing state file: $STATE_FILE"
 fi
 
+# Show current snapshot
 "$PY_BIN" "${_SCRIPT_DIR}/consecutive_state.py" --state-file "$STATE_FILE" show
 
 RESOLVE_OUT="$("$PY_BIN" "${_SCRIPT_DIR}/consecutive_state.py" --state-file "$STATE_FILE" resolve-resume \
@@ -149,15 +152,14 @@ if [ "$RESUME_INDEX" -ge "$TOTAL_INSTANCES" ]; then
   exit 0
 fi
 
-OPENCLAW_SESSION_ID="$("$PY_BIN" -c "import json,sys; print(json.load(open('$STATE_FILE'))['session_uuid'])")"
-OPENCLAW_AGENT_ID="openclaw-consec-r${RUN_IDX}-$(echo "$OPENCLAW_SESSION_ID" | cut -c1-8)"
+# Pull session_uuid from state (deterministic across all instances of this run)
+CLAUDE_SESSION_UUID="$("$PY_BIN" -c "import json,sys; print(json.load(open('$STATE_FILE'))['session_uuid'])")"
 
-echo "[setup] OpenClaw agent id: $OPENCLAW_AGENT_ID"
-echo "[setup] OpenClaw session id: $OPENCLAW_SESSION_ID"
+echo "[setup] Session UUID: $CLAUDE_SESSION_UUID"
 echo "[setup] Resume from index=$RESUME_INDEX instance=$RESUME_INSTANCE"
 echo "[setup] Total instances to run this invocation: $((TOTAL_INSTANCES - RESUME_INDEX))"
 
-# ---- Common per-instance config --------------------------------------------
+# ---- Per-instance runner -----------------------------------------------------
 
 ensure_python_runtime() {
   if "$PY_BIN" - <<'PY' >/dev/null 2>&1
@@ -178,17 +180,13 @@ PY
 
 ensure_python_runtime
 
+# Common per-instance config (mirrors single-task runner).
 export CONTEXTSNIPER_CODE_TOGGLE_FORCE="${CONTEXTSNIPER_CODE_TOGGLE_FORCE:-true}"
 export EMBEDDING_PROVIDER="${EMBEDDING_PROVIDER:-openai}"
 export CONTEXTSNIPER_EMBEDDING_MODEL="${CONTEXTSNIPER_EMBEDDING_MODEL:-text-embedding-3-small}"
-export CONTEXTSNIPER_CODE_SEARCH_CANDIDATE_MAX_FILES="${CONTEXTSNIPER_CODE_SEARCH_CANDIDATE_MAX_FILES:-40}"
-export CONTEXTSNIPER_CODE_SEARCH_EMBED_MAX_FILES="${CONTEXTSNIPER_CODE_SEARCH_EMBED_MAX_FILES:-8}"
-export CONTEXTSNIPER_CODE_SEARCH_MAX_SNIPPETS="${CONTEXTSNIPER_CODE_SEARCH_MAX_SNIPPETS:-120}"
-export CONTEXTSNIPER_CODE_SEARCH_INGEST_CANDIDATES="${CONTEXTSNIPER_CODE_SEARCH_INGEST_CANDIDATES:-1}"
-export CONTEXTSNIPER_CODE_SEARCH_INGEST_ASYNC="${CONTEXTSNIPER_CODE_SEARCH_INGEST_ASYNC:-1}"
-export CONTEXTSNIPER_CODE_SEARCH_INGEST_MAX_FILES="${CONTEXTSNIPER_CODE_SEARCH_INGEST_MAX_FILES:-3}"
-export CONTEXTSNIPER_CODE_SEARCH_INGEST_MAX_CHUNKS="${CONTEXTSNIPER_CODE_SEARCH_INGEST_MAX_CHUNKS:-40}"
-export CONTEXTSNIPER_CODE_SEARCH_INGEST_WORKERS="${CONTEXTSNIPER_CODE_SEARCH_INGEST_WORKERS:-2}"
+export CONTEXTSNIPER_CODE_SEARCH_CANDIDATE_MAX_FILES="${CONTEXTSNIPER_CODE_SEARCH_CANDIDATE_MAX_FILES:-80}"
+export CONTEXTSNIPER_CODE_SEARCH_EMBED_MAX_FILES="${CONTEXTSNIPER_CODE_SEARCH_EMBED_MAX_FILES:-80}"
+export CONTEXTSNIPER_CODE_SEARCH_MAX_SNIPPETS="${CONTEXTSNIPER_CODE_SEARCH_MAX_SNIPPETS:-500}"
 export CONTEXTSNIPER_CODE_FUSE_MODE="${CONTEXTSNIPER_CODE_FUSE_MODE:-weighted_rrf}"
 export CONTEXTSNIPER_CODE_FUSE_W_EMBED="${CONTEXTSNIPER_CODE_FUSE_W_EMBED:-0.33}"
 export CONTEXTSNIPER_CODE_FUSE_W_BM25="${CONTEXTSNIPER_CODE_FUSE_W_BM25:-0.17}"
@@ -196,11 +194,11 @@ export CONTEXTSNIPER_CODE_FUSE_W_CTAGS="${CONTEXTSNIPER_CODE_FUSE_W_CTAGS:-0.17}
 export CONTEXTSNIPER_CODE_FUSE_W_GRAPH="${CONTEXTSNIPER_CODE_FUSE_W_GRAPH:-0.33}"
 export CONTEXTSNIPER_BOOTSTRAP_MAX_FILES="${CONTEXTSNIPER_BOOTSTRAP_MAX_FILES:-40}"
 export CONTEXTSNIPER_BOOTSTRAP_FULL_INDEX_CAP_FILES="${CONTEXTSNIPER_BOOTSTRAP_FULL_INDEX_CAP_FILES:-40}"
-export CONTEXTSNIPER_DISABLE_AFTER_TURN_EXTRACTION="${CONTEXTSNIPER_DISABLE_AFTER_TURN_EXTRACTION:-1}"
 export CONTEXTSNIPER_START_LOCAL_EMBED_SERVER="${CONTEXTSNIPER_START_LOCAL_EMBED_SERVER:-0}"
 export CONTEXTSNIPER_FILTER_ENABLED=0
 export CONTEXTSNIPER_FILTER_NATIVE_READ=0
 export CONTEXTSNIPER_FILTER_NATIVE_BASH=0
+export CONTEXTSNIPER_INJECT_FILTERING_PROMPT=0
 export SWE_USE_DERIVED_LOCAL_ENV="${SWE_USE_DERIVED_LOCAL_ENV:-1}"
 export SWE_VALIDATION_FORCE_LOCAL="${SWE_VALIDATION_FORCE_LOCAL:-1}"
 export SWE_SKIP_VALIDATION="${SWE_SKIP_VALIDATION:-$SKIP_VALIDATION_DEFAULT}"
@@ -216,6 +214,7 @@ fi
 find_free_port_pair() {
   "$PY_BIN" - "$CONTEXTSNIPER_BASE_PORT" "$AGFS_BASE_PORT" "$RUN_IDX" "$1" <<'PY'
 import socket, sys
+
 contextsniper_base, agfs_base, run_idx, slot = map(int, sys.argv[1:5])
 slot_offset = slot * 200
 
@@ -238,7 +237,7 @@ raise SystemExit("No free ContextSniper/AGFS port pair found")
 PY
 }
 
-# ---- Per-instance helper ----------------------------------------------------
+# ---- Per-instance helper: reset workspace, render prompt, run agent ---------
 
 WORKSPACE_GIT_MOVED=0
 move_workspace_git() {
@@ -260,97 +259,57 @@ restore_workspace_git() {
   fi
 }
 
-BACKEND_STARTED=0
 cleanup_final() {
   if [ "${WORKSPACE_GIT_MOVED:-0}" = "1" ]; then
     restore_workspace_git "${LAST_INSTANCE_DIR:-}"
   fi
-  if [ "${BACKEND_STARTED:-0}" = "1" ] && [ -n "${CONTEXTSNIPER_RUNTIME_DIR:-}" ]; then
-    "$PY_BIN" "$CLAUDE_PLUGIN_DIR/scripts/contextsniper_terminal.py" stop \
-      --runtime-dir "$CONTEXTSNIPER_RUNTIME_DIR" >/dev/null 2>&1 || true
-  fi
+  # Don't tear down ContextSniper backend between instances; the next iteration
+  # will overwrite CONTEXTSNIPER_RUNTIME_DIR and stop the old one explicitly.
 }
 trap cleanup_final EXIT
-
-json_string() {
-  "$PY_BIN" - "$1" <<'PY'
-import json, sys
-print(json.dumps(sys.argv[1]))
-PY
-}
-json_bool() {
-  case "${1:-0}" in
-    1|true|TRUE|yes|YES|on|ON) printf 'true' ;;
-    *) printf 'false' ;;
-  esac
-}
-
-configure_openclaw_plugin() {
-  local exp_dir="$1"
-  openclaw config set plugins.load.paths "[$(json_string "$OPENCLAW_PLUGIN_DIR")]" --strict-json \
-    > "$LOGS_DIR/openclaw-config-load-paths.log" 2>&1
-  openclaw config set plugins.entries.contextsniper.config.workspaceRoot "$(json_string "$SHARED_WORK_DIR")" --strict-json \
-    > "$LOGS_DIR/openclaw-config-workspace.log" 2>&1
-  openclaw config set plugins.entries.contextsniper.config.runtimeDir "$(json_string "$CONTEXTSNIPER_RUNTIME_DIR")" --strict-json \
-    > "$LOGS_DIR/openclaw-config-runtime.log" 2>&1
-  openclaw config set plugins.entries.contextsniper.config.contextsniperUrl "$(json_string "$CONTEXTSNIPER_URL")" --strict-json \
-    > "$LOGS_DIR/openclaw-config-contextsniper-url.log" 2>&1
-  openclaw config set plugins.entries.contextsniper.config.autoStart false --strict-json \
-    > "$LOGS_DIR/openclaw-config-autostart.log" 2>&1
-  openclaw config set plugins.entries.contextsniper.config.autoStop false --strict-json \
-    > "$LOGS_DIR/openclaw-config-autostop.log" 2>&1
-  openclaw config set plugins.entries.contextsniper.config.injectCodePolicy false --strict-json \
-    > "$LOGS_DIR/openclaw-config-inject.log" 2>&1
-  openclaw config set plugins.entries.contextsniper.config.readToolPolicy "$(json_string "${CONTEXTSNIPER_OPENCLAW_READ_TOOL_POLICY:-advisory}")" --strict-json \
-    > "$LOGS_DIR/openclaw-config-read-tool-policy.log" 2>&1
-  openclaw config set plugins.entries.contextsniper.config.filterEnabled "$(json_bool "$CONTEXTSNIPER_FILTER_ENABLED")" --strict-json \
-    > "$LOGS_DIR/openclaw-config-filter-enabled.log" 2>&1
-  openclaw config set plugins.entries.contextsniper.config.filterNativeRead "$(json_bool "$CONTEXTSNIPER_FILTER_NATIVE_READ")" --strict-json \
-    > "$LOGS_DIR/openclaw-config-filter-read.log" 2>&1
-  openclaw config set plugins.entries.contextsniper.config.filterNativeExec "$(json_bool "$CONTEXTSNIPER_FILTER_NATIVE_BASH")" --strict-json \
-    > "$LOGS_DIR/openclaw-config-filter-exec.log" 2>&1
-}
 
 run_instance() {
   local idx="$1"
   local instance_id="$2"
 
+  # Per-instance artifact dir (zero-padded index for sort order).
   local padded_idx
   padded_idx="$(printf '%03d' "$idx")"
   local instance_slug
   instance_slug="$("$PY_BIN" -c "import re,sys; print(re.sub(r'[^A-Za-z0-9]+','-',sys.argv[1]).strip('-'))" "$instance_id")"
   local exp_dir="$RUNS_DIR/${padded_idx}-${instance_slug}"
-  LOGS_DIR="$exp_dir/logs"
-  mkdir -p "$LOGS_DIR" "$exp_dir"
-  export LOGS_DIR
+  local logs_dir="$exp_dir/logs"
+  mkdir -p "$logs_dir" "$exp_dir"
 
   echo ""
   echo "==================================================================="
   echo "[run $((idx+1))/$TOTAL_INSTANCES] instance_id=$instance_id"
   echo "  exp_dir=$exp_dir"
-  echo "  agent_id=$OPENCLAW_AGENT_ID"
-  echo "  session_id=$OPENCLAW_SESSION_ID"
+  echo "  session_uuid=$CLAUDE_SESSION_UUID"
   echo "  compact_log=$COMPACT_LOG"
   echo "==================================================================="
 
+  # Persist current instance to state (also resets current_instance_started_at)
   "$PY_BIN" "${_SCRIPT_DIR}/consecutive_state.py" --state-file "$STATE_FILE" update-current \
      \
     --index "$idx" \
     --instance-id "$instance_id" >/dev/null
 
+  # Reset shared workspace from a previous instance (best-effort restore git dir)
   restore_workspace_git "$LAST_INSTANCE_DIR"
   WORKSPACE_GIT_MOVED=0
 
+  # Resolve SWE-bench Pro instance metadata + render prompt.
   _swe_prompt_exports="$(
     REPO_BASE="$REPO_BASE" \
-    SWE_PROMPT_KIND="openclaw_contextsniper" \
-    SWE_LITE_INSTANCE_ID="$instance_id" \
-    "$PY_BIN" "${_SCRIPT_DIR}/../../resolve_swe_lite_instance.py"
+    SWE_PROMPT_KIND="basic" \
+    SWE_PRO_INSTANCE_ID="$instance_id" \
+    "$PY_BIN" "${_SCRIPT_DIR}/../resolve_swe_pro_instance.py"
   )" || {
-    echo "[setup] Failed to resolve SWE-bench metadata for $instance_id" >&2
+    echo "[setup] Failed to resolve SWE-bench Pro metadata for $instance_id" >&2
     "$PY_BIN" "${_SCRIPT_DIR}/consecutive_state.py" --state-file "$STATE_FILE" mark-failed \
        --instance-id "$instance_id" \
-      --agent-rc 1 --error "resolve_swe_lite_instance.py failed"
+      --agent-rc 1 --error "resolve_swe_pro_instance.py failed"
     return 1
   }
   eval "$_swe_prompt_exports"
@@ -358,6 +317,7 @@ run_instance() {
   cp -a "$SWE_INSTANCE_JSON" "$exp_dir/instance.json"
   cp -a "$SWE_PROMPT_FILE" "$exp_dir/TASK.md"
 
+  # Reset workspace to canonical state for this instance.
   CANON_ROOT="$REPO_BASE/$SWE_INSTANCE_ID"
   CANON_DIR="$CANON_ROOT/src"
   LOCKS_DIR="$CACHE_DIR/locks"
@@ -386,14 +346,8 @@ run_instance() {
       fi
       mv "$_canon_tmp" "$CANON_DIR"
     fi
-    if [ "${SWE_SKIP_CANON_FETCH:-0}" != "1" ]; then
-      git -C "$CANON_DIR" fetch --all --prune
-    fi
+    git -C "$CANON_DIR" fetch --all --prune
     if ! git -C "$CANON_DIR" rev-parse --verify -q "$SWE_BASE_COMMIT^{commit}" >/dev/null 2>&1; then
-      if [ "${SWE_SKIP_CANON_FETCH:-0}" = "1" ]; then
-        echo "[setup] Missing base commit and SWE_SKIP_CANON_FETCH=1 prevents fetching." >&2
-        exit 1
-      fi
       git -C "$CANON_DIR" fetch origin
     fi
     git -C "$CANON_DIR" checkout -f "$SWE_BASE_COMMIT" --
@@ -429,54 +383,46 @@ run_instance() {
   export CONTEXTSNIPER_URL="http://127.0.0.1:${CONTEXTSNIPER_HTTP_PORT}"
   export AGFS_BASE_URL="http://127.0.0.1:${AGFS_HTTP_PORT}"
   export CONTEXTSNIPER_ACCOUNT_ID="${CONTEXTSNIPER_ACCOUNT_ID:-acct-consec-r${RUN_IDX}}"
-  export CONTEXTSNIPER_USER_ID="${CONTEXTSNIPER_USER_ID:-u-openclaw-consec-r${RUN_IDX}}"
-  export CONTEXTSNIPER_AGENT_ID="${CONTEXTSNIPER_AGENT_ID:-openclaw-consec-r${RUN_IDX}}"
-  export CONTEXTSNIPER_SESSION_ID="consec-${OPENCLAW_SESSION_ID:0:8}-${instance_slug}"
-  export CONTEXTSNIPER_SEARCH_FORCE_LIMIT="${CONTEXTSNIPER_SEARCH_FORCE_LIMIT:-${CONTEXTSNIPER_SEARCH_LIMIT:-5}}"
+  export CONTEXTSNIPER_USER_ID="${CONTEXTSNIPER_USER_ID:-u-claude-consec-r${RUN_IDX}}"
+  export CONTEXTSNIPER_AGENT_ID="${CONTEXTSNIPER_AGENT_ID:-claude-pro-consec-r${RUN_IDX}}"
+  export CONTEXTSNIPER_SESSION_ID="consec-${CLAUDE_SESSION_UUID:0:8}-${instance_slug}"
+  export CONTEXTSNIPER_SEARCH_FORCE_LIMIT="${CONTEXTSNIPER_SEARCH_FORCE_LIMIT:-${CONTEXTSNIPER_SEARCH_LIMIT:-}}"
   export VECTOR_DB_TYPE="${VECTOR_DB_TYPE:-memory}"
   export CONTEXTSNIPER_CODE_TOGGLE="${CONTEXTSNIPER_CODE_TOGGLE_FORCE:-true}"
   export CONTEXTSNIPER_EMBEDDING_BASE_URL="${CONTEXTSNIPER_EMBEDDING_BASE_URL:-https://api.openai-proxy.org}"
   export CONTEXTSNIPER_EMBEDDING_API_KEY="${CONTEXTSNIPER_EMBEDDING_API_KEY:-}"
-  export CONTEXTSNIPER_OPENCLAW_AUTO_START=0
-  export CONTEXTSNIPER_OPENCLAW_AUTO_STOP=0
-  export CONTEXTSNIPER_OPENCLAW_READ_TOOL_POLICY="${CONTEXTSNIPER_OPENCLAW_READ_TOOL_POLICY:-advisory}"
-  export CONTEXTSNIPER_OPENCLAW_SOUL_POLICY="${CONTEXTSNIPER_OPENCLAW_SOUL_POLICY:-none}"
+  export CONTEXTSNIPER_CODE_SEARCH_INGEST_CANDIDATES="${CONTEXTSNIPER_CODE_SEARCH_INGEST_CANDIDATES:-1}"
+  export CONTEXTSNIPER_CODE_SEARCH_INGEST_ASYNC="${CONTEXTSNIPER_CODE_SEARCH_INGEST_ASYNC:-1}"
+  export CONTEXTSNIPER_CODE_SEARCH_INGEST_MAX_FILES="${CONTEXTSNIPER_CODE_SEARCH_INGEST_MAX_FILES:-3}"
+  export CONTEXTSNIPER_CODE_SEARCH_INGEST_MAX_CHUNKS="${CONTEXTSNIPER_CODE_SEARCH_INGEST_MAX_CHUNKS:-40}"
+  export CONTEXTSNIPER_CODE_SEARCH_INGEST_WORKERS="${CONTEXTSNIPER_CODE_SEARCH_INGEST_WORKERS:-2}"
+  export CONTEXTSNIPER_DISABLE_AFTER_TURN_EXTRACTION="${CONTEXTSNIPER_DISABLE_AFTER_TURN_EXTRACTION:-1}"
+  export CONTEXTSNIPER_PLUGIN_AUTO_START="${CONTEXTSNIPER_PLUGIN_AUTO_START:-1}"
+  export CONTEXTSNIPER_PLUGIN_AUTO_STOP="${CONTEXTSNIPER_PLUGIN_AUTO_STOP:-1}"
   export CONTEXTSNIPER_PLUGIN_START_WAIT="${CONTEXTSNIPER_PLUGIN_START_WAIT:-60}"
   export CONTEXTSNIPER_SWE_COPY_AGFS_RUNTIME="${CONTEXTSNIPER_SWE_COPY_AGFS_RUNTIME:-1}"
   if [ -z "${AGFS_BIN:-}" ] && [ -x "$CONTEXTSNIPER_DIR/agfs/build/agfs-server" ]; then
     export AGFS_BIN="$CONTEXTSNIPER_DIR/agfs/build/agfs-server"
   fi
+  export CONTEXTSNIPER_INJECT_CODE_POLICY_ON_SUBMIT="${CONTEXTSNIPER_INJECT_CODE_POLICY_ON_SUBMIT:-0}"
+  export CLAUDE_CODE_DEBUG_LOGS_DIR="${CLAUDE_CODE_DEBUG_LOGS_DIR:-$logs_dir}"
+  export CLAUDE_CODE_DEBUG_LOG_LEVEL="${CLAUDE_CODE_DEBUG_LOG_LEVEL:-debug}"
 
   # Code policy (re-render per instance because the runner uses SWE_CONTEXT).
-  CODE_POLICY_PROMPT="$OPENCLAW_PLUGIN_DIR/prompts/code_policy_injection.txt"
-  if [ "${CONTEXTSNIPER_APPEND_CODE_POLICY_TO_TASK:-1}" = "1" ] && [ -f "$CODE_POLICY_PROMPT" ]; then
-    local code_policy_rendered="$LOGS_DIR/openclaw-code-policy-rendered.txt"
-    if OPENCLAW_PLUGIN_DIR="$OPENCLAW_PLUGIN_DIR" node --experimental-strip-types --input-type=module > "$code_policy_rendered" 2>>"$LOGS_DIR/openclaw-code-policy-render.log" <<'JS'
-import fs from "node:fs";
-import path from "node:path";
-import { pathToFileURL } from "node:url";
-const pluginDir = process.env.OPENCLAW_PLUGIN_DIR;
-if (!pluginDir) throw new Error("OPENCLAW_PLUGIN_DIR is not set");
-const promptPath = path.join(pluginDir, "prompts", "code_policy_injection.txt");
-const modulePath = pathToFileURL(path.join(pluginDir, "src", "policy.ts")).href;
-const { renderPolicyPrompt } = await import(modulePath);
-process.stdout.write(`${renderPolicyPrompt(fs.readFileSync(promptPath, "utf8"))}\n`);
-JS
-    then
-      CODE_POLICY_PROMPT="$code_policy_rendered"
-    fi
+  CODE_POLICY_RENDERER="$CLAUDE_PLUGIN_DIR/bin/contextsniper-render-code-policy"
+  if [ "${CONTEXTSNIPER_APPEND_CODE_POLICY_TO_TASK:-1}" = "1" ] && [ -x "$CODE_POLICY_RENDERER" ]; then
     {
       printf '\n'
-      cat "$CODE_POLICY_PROMPT"
+      "$CODE_POLICY_RENDERER"
     } >> "$SHARED_WORK_DIR/TASK.md"
   fi
 
-  # Derive local SWE env.
+  # Derive local SWE env (cached per-repo).
   if [ "$SWE_USE_DERIVED_LOCAL_ENV" = "1" ]; then
     echo "[setup] Deriving local SWE-bench env for $instance_id ..." >&2
-    local env_log="$LOGS_DIR/swe-local-env-prepare.log"
-    local env_exports="$LOGS_DIR/swe-local-env-exports.sh"
-    if ! "$PY_BIN" "${_SCRIPT_DIR}/../../openclaw/ContextSniper/prepare_swe_local_env.py" \
+    local env_log="$logs_dir/swe-local-env-prepare.log"
+    local env_exports="$logs_dir/swe-local-env-exports.sh"
+    if ! "$PY_BIN" "${_SCRIPT_DIR}/../claude/ContextSniper/prepare_swe_local_env.py" \
         "$SWE_INSTANCE_JSON" "$SHARED_WORK_DIR" "$exp_dir" \
         > "$env_exports" 2>> "$env_log"; then
       cat "$env_exports" >> "$env_log" 2>/dev/null || true
@@ -499,97 +445,67 @@ JS
       return 1
     fi
     eval "$_env_exports"
-    if ! (
-      cd "$SHARED_WORK_DIR"
-      "$SWE_TASK_ENV_HELPER" --reinstall python - <<'PY' >> "$env_log" 2>&1
-import sys
-print(sys.executable)
+  fi
+
+  # Run Claude with the persistent session UUID.
+  CLAUDE_LOG="$logs_dir/claude-code-debug.log"
+  CLAUDE_STDOUT="$logs_dir/claude-stdout.log"
+  WORK_SLUG="$("$PY_BIN" - "$SHARED_WORK_DIR" <<'PY'
+import re, sys
+print(re.sub(r'[^A-Za-z0-9]+', '-', sys.argv[1]).rstrip('-'))
 PY
-    ); then
-      echo "[setup] Failed to refresh current workspace install; see $env_log" >&2
-      "$PY_BIN" "${_SCRIPT_DIR}/consecutive_state.py" --state-file "$STATE_FILE" mark-failed \
-         --instance-id "$instance_id" \
-        --agent-rc 1 --experiment-dir "$exp_dir" \
-        --error "env reinstall failed"
-      return 1
-    fi
+)"
+  PROJ_DIR="${HOME}/.claude/projects/${WORK_SLUG}"
+  SESSION_JSONL="${PROJ_DIR}/${CLAUDE_SESSION_UUID}.jsonl"
+
+  # On the first instance in a run there is no on-disk session yet, so pass
+  # --session-id only to create the session under our deterministic UUID. For
+  # every later instance the JSONL already exists and we use --resume to
+  # continue that session. The two flags must NOT be combined: Claude rejects
+  # `--session-id X --resume X` unless --fork-session is also passed (it
+  # interprets the combo as a fork-from-existing request).
+  local -a claude_session_flags=()
+  if [ -f "$SESSION_JSONL" ]; then
+    claude_session_flags=(--resume "$CLAUDE_SESSION_UUID")
+    echo "[run] Claude session=$CLAUDE_SESSION_UUID (resume), prompt bytes=$(wc -c < "$SHARED_WORK_DIR/TASK.md")"
+  else
+    claude_session_flags=(--session-id "$CLAUDE_SESSION_UUID")
+    echo "[run] Claude session=$CLAUDE_SESSION_UUID (fresh), prompt bytes=$(wc -c < "$SHARED_WORK_DIR/TASK.md")"
   fi
 
-  # Start the ContextSniper backend (CLI-managed, not plugin-managed).
-  echo "[setup] Starting ContextSniper backend for $instance_id ..." >&2
-  "$PY_BIN" "$CLAUDE_PLUGIN_DIR/scripts/contextsniper_terminal.py" start \
-    --runtime-dir "$CONTEXTSNIPER_RUNTIME_DIR" \
-    --wait "${CONTEXTSNIPER_PLUGIN_START_WAIT:-60}" >&2
-  BACKEND_STARTED=1
-
-  # Install + enable OpenClaw plugin once; subsequent instances re-run config set.
-  if [ "$idx" -eq "$RESUME_INDEX" ]; then
-    echo "[setup] Installing OpenClaw ContextSniper plugin from $OPENCLAW_PLUGIN_DIR" >&2
-    openclaw plugins uninstall contextsniper --force \
-      > "$LOGS_DIR/openclaw-plugin-uninstall.log" 2>&1 || true
-    openclaw plugins install --link "$OPENCLAW_PLUGIN_DIR" --dangerously-force-unsafe-install \
-      > "$LOGS_DIR/openclaw-plugin-install.log" 2>&1
-    openclaw plugins enable contextsniper \
-      > "$LOGS_DIR/openclaw-plugin-enable.log" 2>&1 || true
-  fi
-  configure_openclaw_plugin "$exp_dir"
-  openclaw gateway restart \
-    > "$LOGS_DIR/openclaw-gateway-restart.log" 2>&1 || true
-  openclaw plugins inspect contextsniper --runtime --json \
-    > "$LOGS_DIR/openclaw-plugin-runtime.json" 2> "$LOGS_DIR/openclaw-plugin-runtime.stderr" || true
-
-  # Create the OpenClaw agent on first run; OpenClaw reuses it after.
-  if [ "$idx" -eq "$RESUME_INDEX" ]; then
-    echo "[setup] Creating OpenClaw agent $OPENCLAW_AGENT_ID for $SHARED_WORK_DIR" >&2
-    openclaw agents add "$OPENCLAW_AGENT_ID" \
-      --workspace "$SHARED_WORK_DIR" \
-      --model "$OPENCLAW_MODEL" \
-      --non-interactive \
-      --json > "$LOGS_DIR/openclaw-agent-add.json" 2> "$LOGS_DIR/openclaw-agent-add.stderr" || true
-  fi
-
-  # Run OpenClaw against the persistent session.
-  OPENCLAW_STDOUT="$LOGS_DIR/openclaw-stdout.log"
-  OPENCLAW_JSON="$LOGS_DIR/openclaw-agent.json"
-  OPENCLAW_TIMEOUT="${OPENCLAW_TIMEOUT:-900}"
-  echo "[run] OpenClaw session=$OPENCLAW_SESSION_ID, agent=$OPENCLAW_AGENT_ID"
   set +e
   (
     cd "$SHARED_WORK_DIR"
     export PYTHONPATH="$SHARED_WORK_DIR${PYTHONPATH:+:$PYTHONPATH}"
-    openclaw agent --local \
-      --agent "$OPENCLAW_AGENT_ID" \
-      --session-id "$OPENCLAW_SESSION_ID" \
-      --model "$OPENCLAW_MODEL" \
-      --timeout "$OPENCLAW_TIMEOUT" \
-      --message "$(cat "$SHARED_WORK_DIR/TASK.md")" \
-      --json
-  ) 2>&1 | tee "$OPENCLAW_STDOUT" "$OPENCLAW_JSON"
+    claude --model "$CLAUDE_MODEL" --plugin-dir "$CLAUDE_PLUGIN_DIR" \
+      "${claude_session_flags[@]}" \
+      --dangerously-skip-permissions \
+      --permission-mode bypassPermissions \
+      --print --debug-file "$CLAUDE_LOG" < "$SHARED_WORK_DIR/TASK.md"
+  ) 2>&1 | tee "$CLAUDE_STDOUT"
   local agent_rc=${PIPESTATUS[0]}
   set -e
-  echo "[run] OpenClaw exited with rc=$agent_rc"
+  echo "[run] Claude exited with rc=$agent_rc"
 
-  SESSION_JSONL="${HOME}/.openclaw/agents/${OPENCLAW_AGENT_ID}/sessions/${OPENCLAW_SESSION_ID}.jsonl"
-  SESSION_TRAJECTORY_JSONL="${HOME}/.openclaw/agents/${OPENCLAW_AGENT_ID}/sessions/${OPENCLAW_SESSION_ID}.trajectory.jsonl"
-  SESSION_TRAJECTORY_PATH_JSON="${HOME}/.openclaw/agents/${OPENCLAW_AGENT_ID}/sessions/${OPENCLAW_SESSION_ID}.trajectory-path.json"
+  # Snapshot the live Claude session JSONL (shared across all instances).
   for _jsonl_retry in 1 2 3 4 5; do
     if [ -f "$SESSION_JSONL" ]; then break; fi
     sleep 1
   done
   if [ -f "$SESSION_JSONL" ]; then
-    cp -f "$SESSION_JSONL" "$LOGS_DIR/"
-    [ -f "$SESSION_TRAJECTORY_JSONL" ] && cp -f "$SESSION_TRAJECTORY_JSONL" "$LOGS_DIR/"
-    [ -f "$SESSION_TRAJECTORY_PATH_JSON" ] && cp -f "$SESSION_TRAJECTORY_PATH_JSON" "$LOGS_DIR/"
-    "$PY_BIN" "${_SCRIPT_DIR}/../../openclaw/ContextSniper/render_jsonl_turns.py" \
-      "$SESSION_JSONL" --stdout-log "$OPENCLAW_STDOUT" > "$exp_dir/latest_session_render.txt" || true
+    cp -f "$SESSION_JSONL" "$logs_dir/session.jsonl"
+    "$PY_BIN" "${_SCRIPT_DIR}/../claude/ContextSniper/render_jsonl_turns.py" \
+      "$SESSION_JSONL" > "$exp_dir/latest_session_render.txt" || true
   else
-    echo "[verify] OpenClaw session JSONL not found at $SESSION_JSONL" >&2
+    echo "[verify] Claude session JSONL not found at $SESSION_JSONL" >&2
   fi
 
+  # Move workspace .git aside to prevent nested-git warnings.
   move_workspace_git "$exp_dir"
   WORKSPACE_GIT_MOVED=1
   LAST_INSTANCE_DIR="$exp_dir"
 
+  # Run validation (per instance, against shared workspace).
   local validation_rc=0
   if [ "${SWE_SKIP_VALIDATION:-0}" = "1" ]; then
     echo "[validate] Skipped validation for $instance_id (SWE_SKIP_VALIDATION=1)." >&2
@@ -609,9 +525,9 @@ PY
   else
     echo "[validate] Running local validation for $instance_id ..." >&2
     set +e
-    "$PY_BIN" "${_SCRIPT_DIR}/../../openclaw/ContextSniper/validate_swe_run.py" \
+    "$PY_BIN" "${_SCRIPT_DIR}/../claude/ContextSniper/validate_swe_run.py" \
       "$SWE_INSTANCE_JSON" "$SHARED_WORK_DIR" "$exp_dir" \
-      > "$LOGS_DIR/validation-summary.json" 2> "$LOGS_DIR/validation-stderr.log"
+      > "$logs_dir/validation-summary.json" 2> "$logs_dir/validation-stderr.log"
     validation_rc=$?
     set -e
     if [ "$validation_rc" -ne 0 ]; then
@@ -619,6 +535,7 @@ PY
     fi
   fi
 
+  # Decide pass/fail.
   if [ "$agent_rc" -eq 0 ] && [ "$validation_rc" -eq 0 ]; then
     "$PY_BIN" "${_SCRIPT_DIR}/consecutive_state.py" --state-file "$STATE_FILE" mark-completed \
        --instance-id "$instance_id" \
@@ -632,12 +549,13 @@ PY
       --error "agent_rc=$agent_rc validation_rc=$validation_rc"
   fi
 
-  # Tear down per-instance backend so the next iteration can pick fresh ports.
+  # Stop per-instance ContextSniper backend to free ports / state cleanly.
   set +e
   "$PY_BIN" "$CLAUDE_PLUGIN_DIR/scripts/contextsniper_terminal.py" stop \
     --runtime-dir "$CONTEXTSNIPER_RUNTIME_DIR" >/dev/null 2>&1 || true
   set -e
 
+  # Always rebuild workspace git from this instance's snapshot before next.
   if [ "$WORKSPACE_GIT_MOVED" -eq 1 ]; then
     restore_workspace_git "$exp_dir"
     WORKSPACE_GIT_MOVED=0

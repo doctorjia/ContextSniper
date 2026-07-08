@@ -13,8 +13,8 @@ consecutive (single-session) runners:
 | OpenClaw legacy | `scripts/SWE/openclaw/legacy/run_swe_task_lite_plain_openclaw.sh` | No | No |
 | OpenClaw ContextSniper | `scripts/SWE/openclaw/ContextSniper/run_swe_task_lite_openclaw_contextsniper_plugin.sh` | Yes | No |
 | OpenClaw ContextSniper-FILTER | `scripts/SWE/openclaw/ContextSniper-FILTER/run_swe_task_lite_openclaw_contextsniper_filter_plugin.sh` | Yes | Yes |
-| **Claude Consecutive** | `scripts/SWE/claude/claude_consecutive/run_swe_consecutive_claude.sh` | Yes | No |
-| **OpenClaw Consecutive** | `scripts/SWE/openclaw/openclaw_consecutive/run_swe_consecutive_openclaw.sh` | Yes | No |
+| **Claude Consecutive** | `scripts/SWE/claude_consecutive/run_swe_consecutive_claude.sh` | Yes | No |
+| **OpenClaw Consecutive** | `scripts/SWE/openclaw_consecutive/run_swe_consecutive_openclaw.sh` | Yes | No |
 
 ## Instructions
 
@@ -91,11 +91,11 @@ batch. Edit `default_instances.json` in the corresponding folder with
 the instance ids first, or pass `--instances-file <path>`.
 
 ```bash
-./scripts/SWE/claude/claude_consecutive/run_swe_consecutive_claude.sh
-./scripts/SWE/openclaw/openclaw_consecutive/run_swe_consecutive_openclaw.sh
+./scripts/SWE/claude_consecutive/run_swe_consecutive_claude.sh
+./scripts/SWE/openclaw_consecutive/run_swe_consecutive_openclaw.sh
 
 # Resume from a specific instance id (skip everything before it):
-./scripts/SWE/claude/claude_consecutive/run_swe_consecutive_claude.sh \
+./scripts/SWE/claude_consecutive/run_swe_consecutive_claude.sh \
     --output-root /tmp/run1 --resume-from django__django-12345
 ```
 
@@ -134,8 +134,8 @@ scripts/SWE/claude/ContextSniper-FILTER/output_logs/
 scripts/SWE/openclaw/legacy/output_logs/
 scripts/SWE/openclaw/ContextSniper/output_logs/
 scripts/SWE/openclaw/ContextSniper-FILTER/output_logs/
-scripts/SWE/claude/claude_consecutive/output_logs/consecutive-*/
-scripts/SWE/openclaw/openclaw_consecutive/output_logs/consecutive-*/
+scripts/SWE/claude_consecutive/output_logs/consecutive-*/
+scripts/SWE/openclaw_consecutive/output_logs/consecutive-*/
 ```
 
 The consecutive runners create a fresh per-invocation `consecutive-<stamp>/`

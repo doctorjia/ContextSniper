@@ -47,10 +47,15 @@ def adapt_env_commands(commands: list[str], base: str, prefix: Path, pkgs_dir: P
     prefix_q = shell_quote(str(prefix))
     pkgs_q = shell_quote(str(pkgs_dir))
     requirements_q = shell_quote(str(pkgs_dir / "swebench-requirements.txt"))
+    environment_q = shell_quote(str(pkgs_dir / "swebench-environment.yml"))
     for cmd in commands:
         stripped = cmd.strip()
         stripped = stripped.replace("$HOME/requirements.txt", requirements_q)
         stripped = stripped.replace("${HOME}/requirements.txt", requirements_q)
+        stripped = stripped.replace("$HOME/environment.yml", environment_q)
+        stripped = stripped.replace("${HOME}/environment.yml", environment_q)
+        stripped = stripped.replace("/root/requirements.txt", requirements_q)
+        stripped = stripped.replace("/root/environment.yml", environment_q)
         if re.fullmatch(r"source\s+\S+/bin/activate", stripped):
             out.append(f"source {shell_quote(base + '/bin/activate')}")
             continue
@@ -236,6 +241,18 @@ def main() -> int:
     base_activate = f"source {shell_quote(base + '/bin/activate')}"
     adapted_env_cmds = adapt_env_commands(test_spec.env_script_list, base, env_prefix, pkgs_dir)
     base_adapted_env_cmds = adapt_env_commands(test_spec.env_script_list, base, base_env_prefix, base_pkgs_dir)
+    # Some SWE-bench Lite envs (e.g. sphinx@3.3, sympy@1.1) don't list pytest in
+    # their env_script_list, which makes the local validation runner fail with
+    # `No module named pytest`. Always make pytest + setuptools available so
+    # both the local validation path and any subsequent `pip install -e .` work.
+    adapted_env_cmds = adapted_env_cmds + [
+        f"conda activate {shell_quote(str(env_prefix))}",
+        "python -m pip install --quiet pytest pytest-xdist setuptools 2>/dev/null || true",
+    ]
+    base_adapted_env_cmds = base_adapted_env_cmds + [
+        f"conda activate {shell_quote(str(base_env_prefix))}",
+        "python -m pip install --quiet pytest pytest-xdist setuptools 2>/dev/null || true",
+    ]
     create_script = "\n".join(["set -euo pipefail", base_activate] + adapted_env_cmds) + "\n"
     base_create_script = "\n".join(["set -euo pipefail", base_activate] + base_adapted_env_cmds) + "\n"
 

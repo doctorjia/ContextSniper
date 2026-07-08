@@ -44,7 +44,6 @@ function dispatchConsecutiveCompact(
     repoRoot,
     "scripts",
     "SWE",
-    "openclaw",
     "openclaw_consecutive",
     "consecutive_compact.py",
   );
